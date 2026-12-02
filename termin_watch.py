@@ -326,14 +326,26 @@ def read_slots(page, cutoff, debug=False):
 
 # ----------------------  الإشعار  ----------------------
 
-def send_telegram(text):
+def booking_buttons(keys):
+    """أزرار «احجز» تحت التنبيه (يستقبلها termin_book.py). keys: ['YYYY-MM-DD HH:MM', ...]"""
+    rows = []
+    for k in keys[:6]:
+        d, t = k.split(" ")
+        rows.append([{"text": f"✅ احجز {d[8:10]}.{d[5:7]} {t}", "callback_data": f"b|{d}|{t}"}])
+    return {"inline_keyboard": rows}
+
+
+def send_telegram(text, buttons=None):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         print("\n" + "=" * 55 + "\n" + text + "\n" + "=" * 55 + "\n", flush=True)
         return
+    data = {"chat_id": TELEGRAM_CHAT_ID, "text": text}
+    if buttons:
+        data["reply_markup"] = json.dumps(buttons)
     try:
         r = requests.post(
             f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
-            data={"chat_id": TELEGRAM_CHAT_ID, "text": text},
+            data=data,
             timeout=20)
         if r.status_code != 200:
             log(f"فشل Telegram: {r.status_code} {r.text[:180]}")
@@ -410,7 +422,8 @@ def check_once(headless=True, debug=False, seen=None):
         if len(new) > len(shown):
             msg.append(f"... و {len(new) - len(shown)} موعد آخر")
         msg += ["", "احجز الآن:", START_URL]
-        send_telegram("\n".join(msg))
+        btns = booking_buttons(shown) if os.environ.get("BOOK_BUTTONS") == "1" else None
+        send_telegram("\n".join(msg), buttons=btns)
         save_seen(seen)
         log(f"تم إرسال إشعار بـ {len(new)} موعد.")
     elif matches:
