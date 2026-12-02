@@ -385,6 +385,7 @@ def fill_form(page, prof):
                     loc.select_option(value=val, timeout=3000)
             else:
                 loc.fill(val, timeout=3000)
+            loc.evaluate("e => { e.dispatchEvent(new Event('change', {bubbles: true})); e.blur(); }")
         except Exception as e:  # noqa: BLE001
             missing.append(f"{f['label'] or f['name']} ({str(e)[:40]})")
     return fields, missing, captcha_idx
@@ -539,7 +540,10 @@ class Booking:
                     if ans is None:
                         say("⌛ انتهى الوقت أو أُلغي. لم يُحجز شيء.")
                         return
-                    page.locator(f'[data-tw-f="{cap}"]').fill(ans.strip(), timeout=3000)
+                    cap_loc = page.locator(f'[data-tw-f="{cap}"]')
+                    cap_loc.fill(ans.strip(), timeout=3000)
+                    cap_loc.evaluate("e => { e.dispatchEvent(new Event('change', {bubbles: true})); e.blur(); }")
+                    page.wait_for_timeout(600)
                     btn = click_submit(page)
                     if not btn:
                         photo(shot(page, "no_button"), "لم أجد زر الحجز — هذه الصفحة:")
