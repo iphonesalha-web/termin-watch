@@ -367,8 +367,7 @@ def fill_form(page, prof):
                 captcha_idx = f["i"]
                 continue
             if kind == "consent":
-                if not loc.is_checked():
-                    loc.check(timeout=3000, force=True)
+                check_box(page, loc)
                 continue
             if not kind:
                 if f["required"] and f["type"] != "checkbox":
@@ -391,16 +390,55 @@ def fill_form(page, prof):
     return fields, missing, captcha_idx
 
 
-def click_submit(page):
+def check_box(page, loc):
+    """خانة اختيار مخفية بتصميم خاص: نجرب check ثم الضغط على التسمية ثم JS."""
+    if loc.is_checked():
+        return
+    try:
+        loc.check(timeout=2500, force=True)
+    except Exception:  # noqa: BLE001
+        pass
+    if loc.is_checked():
+        return
+    try:
+        el_id = loc.get_attribute("id")
+        if el_id:
+            page.locator(f'label[for="{el_id}"]').first.click(timeout=2500)
+    except Exception:  # noqa: BLE001
+        pass
+    if loc.is_checked():
+        return
+    loc.evaluate("el => { if (!el.checked) el.click(); "
+                 "if (!el.checked) { el.checked = true; "
+                 "el.dispatchEvent(new Event('change', {bubbles: true})); } }")
+    if not loc.is_checked():
+        raise RuntimeError("تعذّر تفعيل خانة الموافقة")
+
+
+def find_submit(page):
+    """يرجع (locator, نص الزر) لزر الحجز النهائي دون الضغط عليه."""
     for w in SUBMIT_WORDS:
         for role in ("button", "link"):
-            if tw.click_safe(page, role, w, timeout=2500):
-                return w
+            loc = page.get_by_role(role, name=w, exact=False)
+            if loc.count():
+                return loc.first, w
     loc = page.locator("input[type=submit], button[type=submit]")
-    if loc.count():
-        loc.last.click(timeout=5000)
-        return "submit"
-    return None
+    n = loc.count()
+    for i in range(n - 1, -1, -1):
+        el = loc.nth(i)
+        txt = (el.inner_text() if el.evaluate("e => e.tagName") == "BUTTON"
+               else el.get_attribute("value") or "").strip()
+        if not re.search(r"zurück|abbrechen|back", txt, re.I):
+            return el, txt or "submit"
+    return None, None
+
+
+def click_submit(page):
+    loc, txt = find_submit(page)
+    if loc is None:
+        return None
+    loc.click(timeout=6000)
+    return txt
 
 
 # ======================  الحجز  ======================
@@ -484,7 +522,9 @@ class Booking:
                     if dry:
                         report = [f"{f['kind'] or '—'} ← {f['label'][:40] or f['name']}"
                                   + (" *" if f["required"] else "") for f in fields]
-                        photo(shot(page, "dry_form"), "🧪 النموذج بعد التعبئة (لم أضغط حجز):")
+                        _, btn_txt = find_submit(page)
+                        photo(shot(page, "dry_form"), "🧪 النموذج بعد التعبئة (لم أضغط حجز).\n"
+                              + (f"زر الحجز الذي سأضغطه: «{btn_txt}»" if btn_txt else "⚠️ لم أجد زر الحجز"))
                         say("الخانات التي وجدتها:\n" + "\n".join(report[:30]))
                         say("✅ انتهت التجربة. لم يُحجز شيء.")
                         return
