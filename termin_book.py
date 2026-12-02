@@ -286,22 +286,37 @@ def shot(page, name, full=True):
     return p
 
 
-def captcha_shot(page):
-    """صورة الكابتشا وحدها إن أمكن، وإلا الجزء الظاهر من الصفحة."""
+def captcha_shot(page, cap_idx=None):
+    """صورة منطقة «Sicherheitsfrage» كاملة: من عنوانها حتى خانة الإدخال (فيها صورة الأحرف)."""
     os.makedirs(SHOT_DIR, exist_ok=True)
     p = os.path.join(SHOT_DIR, "captcha.png")
-    for sel in ("img[src*='captcha' i]", "img[alt*='captcha' i]", "img[id*='captcha' i]",
-                "img[class*='captcha' i]", "img[src*='securimage' i]"):
-        loc = page.locator(sel)
-        if loc.count():
-            try:
-                loc.first.scroll_into_view_if_needed(timeout=3000)
-                loc.first.screenshot(path=p)
-                return p
-            except Exception:  # noqa: BLE001
-                pass
     try:
-        page.get_by_text("Sicherheitsfrage", exact=False).first.scroll_into_view_if_needed(timeout=3000)
+        inp = page.locator(f'[data-tw-f="{cap_idx}"]') if cap_idx is not None else None
+        lab = page.get_by_text("Sicherheitsfrage", exact=False).first
+        (inp or lab).scroll_into_view_if_needed(timeout=3000)
+        page.wait_for_timeout(300)
+        lb = lab.bounding_box()
+        ib = inp.bounding_box() if inp is not None else None
+        vw = page.viewport_size or {"width": 430, "height": 1100}
+        if lb:
+            top = max(0, lb["y"] - 8)
+            bottom = (ib["y"] + ib["height"] + 8) if ib else lb["y"] + 140
+            if bottom - top < 60:
+                bottom = top + 140
+            page.screenshot(path=p, clip={"x": 0, "y": top, "width": vw["width"],
+                                          "height": min(bottom - top, vw["height"] - top)})
+            return p
+    except Exception as e:  # noqa: BLE001
+        log(f"captcha clip فشل: {e}")
+    # احتياط: أكبر صورة في الصفحة يُرجَّح أنها الكابتشا
+    try:
+        idx = page.evaluate("""() => { let best=-1, area=0;
+            document.querySelectorAll('img').forEach((im,i)=>{ const r=im.getBoundingClientRect();
+              const a=r.width*r.height; const s=(im.src+im.alt+im.id+im.className).toLowerCase();
+              if (s.includes('captcha') && a>area){area=a;best=i;} }); return best; }""")
+        if idx >= 0:
+            page.locator("img").nth(idx).screenshot(path=p)
+            return p
     except Exception:  # noqa: BLE001
         pass
     page.screenshot(path=p, full_page=False)
@@ -493,7 +508,8 @@ class Booking:
             ("🧪 تجربة (بدون حجز): " if dry else "🟡 أبدأ حجز ") + d_txt + " …")
         with sync_playwright() as pw:
             browser = launch(pw)
-            ctx = browser.new_context(locale="de-DE", viewport={"width": 430, "height": 1100})
+            ctx = browser.new_context(locale="de-DE", viewport={"width": 430, "height": 1100},
+                                      device_scale_factor=2)
             page = ctx.new_page()
             try:
                 tw.goto_suggest(page)
@@ -532,7 +548,7 @@ class Booking:
                     if cap is None:
                         photo(shot(page, "no_captcha"), "لم أجد خانة الكابتشا — هذه الصفحة:")
                         return
-                    photo(captcha_shot(page),
+                    photo(captcha_shot(page, cap),
                           f"🔐 اكتب الأحرف التي في الصورة (عندك {iso(CAPTCHA_WAIT // 60)} دقائق)"
                           + ("" if attempt == 1 else f" — محاولة {iso(attempt)}")
                           + "\nأو /cancel للإلغاء")
