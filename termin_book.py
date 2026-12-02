@@ -286,10 +286,52 @@ def shot(page, name, full=True):
     return p
 
 
+CAPTCHA_IMG_JS = r"""
+() => {
+  // أكبر صورة تحت عنوان «Sicherheitsfrage» (صورة الأحرف، لا أيقونة الصوت الصغيرة)
+  const lab = [...document.querySelectorAll("*")].find(e =>
+      (e.innerText || "").trim().startsWith("Sicherheitsfrage") && (e.innerText || "").length < 40);
+  const top = lab ? lab.getBoundingClientRect().top + window.scrollY : -1;
+  let best = -1, area = 0;
+  document.querySelectorAll("img").forEach((im, i) => {
+    const r = im.getBoundingClientRect();
+    const y = r.top + window.scrollY, a = r.width * r.height;
+    const s = (im.src + im.alt + im.id + im.className).toLowerCase();
+    const near = top >= 0 && y >= top - 5 && y <= top + 260;
+    if ((near || s.includes("captcha")) && a > area && r.width >= 60) { area = a; best = i; }
+  });
+  return best;
+}
+"""
+
+# يضغط زر «صورة جديدة» 🔄 بجانب الكابتشا
+REFRESH_JS = r"""
+() => {
+  const re = /reload|refresh|neu|aktualis|another|andere/i;
+  for (const el of document.querySelectorAll("a, button, img, i, span, input[type=image]")) {
+    const s = [el.title, el.getAttribute("aria-label"), el.alt, el.className && el.className.toString(),
+               el.getAttribute("onclick"), el.id].join(" ");
+    if (re.test(s) && el.getClientRects().length) { el.click(); return true; }
+  }
+  return false;
+}
+"""
+
+
 def captcha_shot(page, cap_idx=None):
     """صورة منطقة «Sicherheitsfrage» كاملة: من عنوانها حتى خانة الإدخال (فيها صورة الأحرف)."""
     os.makedirs(SHOT_DIR, exist_ok=True)
     p = os.path.join(SHOT_DIR, "captcha.png")
+    try:
+        idx = page.evaluate(CAPTCHA_IMG_JS)
+        if idx is not None and idx >= 0:
+            img = page.locator("img").nth(idx)
+            img.scroll_into_view_if_needed(timeout=3000)
+            page.wait_for_timeout(250)
+            img.screenshot(path=p)
+            return p
+    except Exception as e:  # noqa: BLE001
+        log(f"captcha img فشل: {e}")
     try:
         inp = page.locator(f'[data-tw-f="{cap_idx}"]') if cap_idx is not None else None
         lab = page.get_by_text("Sicherheitsfrage", exact=False).first
@@ -509,7 +551,7 @@ class Booking:
         with sync_playwright() as pw:
             browser = launch(pw)
             ctx = browser.new_context(locale="de-DE", viewport={"width": 430, "height": 1100},
-                                      device_scale_factor=2)
+                                      device_scale_factor=3)
             page = ctx.new_page()
             try:
                 tw.goto_suggest(page)
@@ -551,8 +593,15 @@ class Booking:
                     photo(captcha_shot(page, cap),
                           f"🔐 اكتب الأحرف التي في الصورة (عندك {iso(CAPTCHA_WAIT // 60)} دقائق)"
                           + ("" if attempt == 1 else f" — محاولة {iso(attempt)}")
-                          + "\nأو /cancel للإلغاء")
+                          + "\n/new صورة أخرى أوضح — /cancel للإلغاء")
                     ans = self.wait_answer()
+                    while ans == "__NEW__":
+                        if page.evaluate(REFRESH_JS):
+                            page.wait_for_timeout(1200)
+                            photo(captcha_shot(page, cap), "🔄 صورة جديدة — اكتب الأحرف أو /new مرة أخرى")
+                        else:
+                            say("لم أجد زر تحديث الصورة. حاول قراءة الصورة الحالية.")
+                        ans = self.wait_answer()
                     if ans is None:
                         say("⌛ انتهى الوقت أو أُلغي. لم يُحجز شيء.")
                         return
@@ -631,6 +680,11 @@ def bot_loop():
                 p = load_profile()
                 say("بياناتك المحفوظة:\n" + "\n".join(f"{k}: {iso(v)}" for k, v in p.items() if v)
                     if p else "لا توجد بيانات. نفّذ termin_book.py --setup على الـ Pi.")
+            elif text.startswith("/new"):
+                if bk.waiting:
+                    bk.answers.put("__NEW__")
+                else:
+                    say("لا توجد كابتشا تنتظر الآن.")
             elif text.startswith("/"):
                 say("الأوامر: /test تجربة بدون حجز — /profile بياناتك — /cancel إلغاء")
             elif bk.waiting:
