@@ -26,6 +26,7 @@ import queue
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -97,6 +98,13 @@ def tg(method, data=None, files=None, timeout=40):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")[:200]
+        log(f"Telegram {method} فشل: {e.code} {detail}")
+        if method == "getUpdates" and e.code == 409:
+            log("409: برنامج آخر يقرأ رسائل نفس البوت أو يوجد webhook — سأحذف الـ webhook.")
+            tg("deleteWebhook", {"drop_pending_updates": False})
+        return {}
     except Exception as e:  # noqa: BLE001
         log(f"Telegram {method} فشل: {e}")
         return {}
@@ -510,8 +518,12 @@ def bot_loop():
         if offset is not None:
             q["offset"] = offset
         res = tg("getUpdates", q, timeout=45)
+        if res and not res.get("ok", True):
+            log(f"getUpdates رفض: {res}")
         for u in res.get("result", []):
             offset = u["update_id"] + 1
+            log(f"وصل تحديث: {list(k for k in u if k != 'update_id')} "
+                f"من {((u.get('message') or u.get('callback_query') or {}).get('from') or {}).get('id')}")
             cq = u.get("callback_query")
             if cq:
                 if str(cq["from"]["id"]) != CHAT_ID:
