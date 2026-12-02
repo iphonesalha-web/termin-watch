@@ -165,7 +165,7 @@ PICK_JS = r"""
     const t = (el.innerText || "").trim();
     if (!t || t.length > 90) continue;
     const m = t.length < 45 ? t.match(dateRe) : null;
-    if (m) { cur = `${m[3]}-${m[2]}-${m[1]}`; if (cur === want.date && !header) { header = el; header.setAttribute("data-tw-head", "1"); } continue; }
+    if (m) { cur = `${m[3]}-${m[2]}-${m[1]}`; if (cur === want.date && (!header || header.contains(el))) header = el; continue; }
     const tm = t.match(timeRe);
     if (!tm || cur !== want.date) continue;
     const v = tm[1].length === 5 ? tm[1] : "0" + tm[1];
@@ -178,6 +178,8 @@ PICK_JS = r"""
     const visible = el.getClientRects().length > 0;
     if (ok && visible && !/disabled|belegt|gesperrt|inactive/.test(cls)) { el.setAttribute("data-tw-pick", "1"); found++; }
   }
+  document.querySelectorAll("[data-tw-head]").forEach(e => e.removeAttribute("data-tw-head"));
+  if (header) header.setAttribute("data-tw-head", "1");
   return found;
 }
 """
@@ -322,10 +324,25 @@ def pick_slot(page, date, time_):
     page.locator("[data-tw-pick]").first.click(timeout=8000)
     page.wait_for_load_state("domcontentloaded")
     page.wait_for_timeout(1500)
-    click_ok = tw.click_safe(page, "button", "OK", timeout=2500)
-    if click_ok:
-        page.wait_for_timeout(1000)
+    # نافذة «Hinweis … Möchten Sie mit diesen Eingaben fortfahren?» ← نضغط «Ja»
+    for role in ("button", "link"):
+        if tw.click_safe(page, role, "Ja", timeout=4000, exact=True):
+            break
+    else:
+        tw.click_safe(page, "button", "OK", timeout=2000)
+    page.wait_for_load_state("domcontentloaded")
+    page.wait_for_timeout(1800)
     return True
+
+
+def on_form(page):
+    """هل وصلنا إلى نموذج البيانات (لا صفحة المواعيد)؟"""
+    try:
+        body = page.inner_text("body")
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(re.search(r"Zeichenfolge|Sicherheitsfrage|Vorname|Nachname|E-?Mail", body)) and \
+        page.locator("input[name=filter_date_from]").count() == 0
 
 
 def fill_form(page, prof):
@@ -432,8 +449,9 @@ class Booking:
             say("⚠️ بياناتك غير محفوظة بعد. على الـ Pi نفّذ:\n"
                 "cd ~/termin-watch && .venv/bin/python termin_book.py --setup")
             return
-        d_txt = iso(f"{date[8:10]}.{date[5:7]}.{date[:4]} {time_}")
-        say(("🧪 تجربة (بدون حجز): " if dry else "🟡 أبدأ حجز ") + d_txt + " …")
+        d_txt = iso(f"{date[8:10]}.{date[5:7]}.{date[:4]} {time_}") if date != "*" else ""
+        say("🧪 تجربة بدون حجز على أقرب موعد متاح…" if date == "*" else
+            ("🧪 تجربة (بدون حجز): " if dry else "🟡 أبدأ حجز ") + d_txt + " …")
         with sync_playwright() as pw:
             browser = launch(pw)
             ctx = browser.new_context(locale="de-DE", viewport={"width": 430, "height": 1100})
@@ -451,6 +469,9 @@ class Booking:
                     say(f"أجرّب على أقرب موعد: {d_txt}")
                 if not pick_slot(page, date, time_):
                     say(f"😕 الموعد {d_txt} لم يعد متاحاً.")
+                    return
+                if not on_form(page):
+                    photo(shot(page, "not_form"), "⚠️ لم أصل إلى نموذج البيانات بعد اختيار الموعد — هذه الصفحة:")
                     return
                 if self.cancel.is_set():
                     say("أُلغي.")
