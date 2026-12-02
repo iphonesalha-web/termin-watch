@@ -102,8 +102,8 @@ def tg(method, data=None, files=None, timeout=40):
         detail = e.read().decode(errors="replace")[:200]
         log(f"Telegram {method} فشل: {e.code} {detail}")
         if method == "getUpdates" and e.code == 409:
-            log("409: برنامج آخر يقرأ رسائل نفس البوت أو يوجد webhook — سأحذف الـ webhook.")
-            tg("deleteWebhook", {"drop_pending_updates": False})
+            log("409: برنامج آخر يقرأ رسائل نفس البوت، أو للبوت webhook مفعّل.")
+            time.sleep(10)
         return {}
     except Exception as e:  # noqa: BLE001
         log(f"Telegram {method} فشل: {e}")
